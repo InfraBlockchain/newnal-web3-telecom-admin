@@ -5,7 +5,8 @@
 
 import { type QueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
-import { parse, gte } from "semver";
+import { coerce, gte, parse } from "semver";
+import type { SemVer } from "semver/classes/semver";
 
 import { versionQuery } from "@/api/mas";
 
@@ -21,8 +22,28 @@ type MasFeature = keyof typeof masFeaturesMinVersions;
 
 export type MasFeaturesStatus = Record<MasFeature, boolean>;
 
+/** MAS may report a non-semver string (e.g. git short SHA) when VERGEN_GIT_DESCRIBE is unset. */
+const parseMasVersion = (version: string): SemVer | null => {
+  const coerced = coerce(version);
+  if (coerced) return coerced;
+
+  try {
+    return parse(version, {}, true);
+  } catch {
+    return null;
+  }
+};
+
 const computeFeaturesStatus = (version: string): MasFeaturesStatus => {
-  const semver = parse(version, {}, true);
+  const semver = parseMasVersion(version);
+  if (!semver) {
+    return Object.fromEntries(
+      (Object.keys(masFeaturesMinVersions) as MasFeature[]).map((feature) => [
+        feature,
+        false,
+      ]),
+    ) as MasFeaturesStatus;
+  }
 
   return Object.fromEntries(
     Object.entries(masFeaturesMinVersions).map(([feature, minVersion]) => [
