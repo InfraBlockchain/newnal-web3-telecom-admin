@@ -1,0 +1,17 @@
+.env
+.env.*
+**/.env
+**/.env.*
+**/secrets/**
+**/private/**
+**/*.pem
+**/*.key
+**/*.p12
+**/*.pfx
+**/credentials.json
+**/.npmrc
+**/.netrc
+**/.docker/config.json
+**/.aws/**
+**/.ssh/**
+**/.gnupg/**
