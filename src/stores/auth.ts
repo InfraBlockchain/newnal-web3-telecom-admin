@@ -208,25 +208,30 @@ export const useAuthStore = create<AuthStore>()(
 
           signal.throwIfAborted();
 
-          return await navigator.locks.request(
+          // Aborted when the lock is lost, e.g. stolen by `clear()` on sign-out
+          // from this or another tab, while the refresh is still running
+          const lockLost = new AbortController();
+          const refreshSignal = AbortSignal.any([signal, lockLost.signal]);
+
+          const refresh = navigator.locks.request(
             REFRESH_LOCK,
             { signal },
             async (): Promise<string> => {
-              const current = get();
+              const credentials = get().credentials;
 
               // Looks like we've got logged out in the meantime
-              if (!current.credentials) {
+              if (!credentials) {
                 throw new NotLoggedInError();
               }
 
               // No need to refresh a static credential
-              if (current.credentials.static) {
-                return current.credentials.accessToken;
+              if (credentials.static) {
+                return credentials.accessToken;
               }
 
               // Maybe we got refreshed in parallel in the meantime? Let's check again
-              if (!isExpired(current.credentials)) {
-                return current.credentials.accessToken;
+              if (!isExpired(credentials)) {
+                return credentials.accessToken;
               }
 
               // Alright, real business: refresh the token
@@ -234,15 +239,28 @@ export const useAuthStore = create<AuthStore>()(
                 token_endpoint,
                 {
                   grant_type: "refresh_token",
-                  refresh_token: current.credentials.refreshToken,
-                  client_id: current.credentials.clientId,
+                  refresh_token: credentials.refreshToken,
+                  client_id: credentials.clientId,
                 },
-                signal,
+                refreshSignal,
               );
 
-              await current.saveCredentials(
-                current.credentials.serverName,
-                current.credentials.clientId,
+              // Only store the new tokens if the session we refreshed is still
+              // the active one. The check and the write must stay in the same
+              // synchronous block so that a sign-out can't slip in between.
+              refreshSignal.throwIfAborted();
+              const latest = get().credentials;
+              if (
+                !latest ||
+                latest.static ||
+                latest.refreshToken !== credentials.refreshToken
+              ) {
+                throw new NotLoggedInError();
+              }
+
+              await get().saveCredentials(
+                credentials.serverName,
+                credentials.clientId,
                 response.access_token,
                 response.refresh_token,
                 response.expires_in,
@@ -251,6 +269,10 @@ export const useAuthStore = create<AuthStore>()(
               return response.access_token;
             },
           );
+
+          refresh.catch(() => lockLost.abort());
+
+          return await refresh;
         },
 
         async useStaticCredential(rawServerName, accessToken) {
@@ -284,7 +306,15 @@ export const useAuthStore = create<AuthStore>()(
         },
 
         async clear() {
-          await set({ authorizationSession: null, credentials: null });
+          // Steal the refresh lock so that a refresh in flight in any tab loses
+          // it and drops its token response instead of restoring the session
+          await navigator.locks.request(
+            REFRESH_LOCK,
+            { steal: true },
+            async () => {
+              await set({ authorizationSession: null, credentials: null });
+            },
+          );
 
           // Reset the query client
           await reset();
