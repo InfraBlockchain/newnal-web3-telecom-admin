@@ -109,7 +109,8 @@
   "knip": {
     "entry": [
       "src/base.css",
-      "src/prerender.tsx"
+      "src/prerender.tsx",
+      "tests/session-restoration.playwright.config.ts"
     ],
     "ignoreDependencies": [
       "@tanstack/eslint-plugin-query",
